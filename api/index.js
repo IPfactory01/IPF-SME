@@ -846,8 +846,12 @@ var BRAND = {
    * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
    */
   transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYPTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
-  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026: ₦10). */
-  dollarRateMarginNaira: 10,
+  /**
+   * Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount. Negative: ₦30 below
+   * the day's rate, so the client sends a few more dollars and the bank's lower buying rate still covers the fee (ET, 11
+   * December 2026).
+   */
+  dollarRateMarginNaira: -30,
   /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.
@@ -8822,8 +8826,8 @@ async function sendFeeLink(db, input) {
       "",
       `Your payment for the ${title} is ready: ${fee.label}, ${formatNaira(left)}${fee.dueOn ? `, due ${lagosTime(/* @__PURE__ */ new Date(`${fee.dueOn}T12:00:00Z`)).split(",")[0]}` : ""}.`,
       ...dollarLines(quote),
-      paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
-      engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
+      ...paid > 0 ? [`${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.`] : [],
+      ...engagement.opensOnPayment ? ["Your room opens as soon as it is paid."] : [],
       // A client abroad pays by bank transfer only: Paystack does not work for them (ET, 11 December 2026).
       ...isAbroad(country) ? ["", ...transferLines(feeReference(fee.id), true)] : ["", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id))],
       "",

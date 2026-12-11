@@ -411,8 +411,8 @@ export async function sendFeeLink(db: Database, input: { feeLineId: number; acto
       `Hello ${payer.name.split(" ")[0] ?? ""},`, "",
       `Your payment for the ${title} is ready: ${fee.label}, ${formatNaira(left)}${fee.dueOn ? `, due ${lagosTime(new Date(`${fee.dueOn}T12:00:00Z`)).split(",")[0]}` : ""}.`,
       ...dollarLines(quote),
-      paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
-      engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
+      ...(paid > 0 ? [`${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.`] : []),
+      ...(engagement.opensOnPayment ? ["Your room opens as soon as it is paid."] : []),
       // A client abroad pays by bank transfer only: Paystack does not work for them (ET, 11 December 2026).
       ...(isAbroad(country) ? ["", ...transferLines(feeReference(fee.id), true)] : ["", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id))]),
       "", "Any questions, reply to this email.", "", `Reference: ${feeReference(fee.id)}`, "", BRAND.organisationName,

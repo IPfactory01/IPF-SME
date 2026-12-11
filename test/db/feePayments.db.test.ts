@@ -347,12 +347,12 @@ for (const target of targets) {
         expect(message.body).toContain(`Or pay by bank transfer:\nBank: Guaranty Trust Bank\nAccount name: ENZO KRYPTON AND COMPANY LTD\nAccount number: 0219699599\nSWIFT code: GTBINGLA\nPlease put ${(await (await superAdmin.call()).engagement.staff.fees({ engagementId })).feeLines[1]!.reference} in the transfer description`);
         expect(message.bcc).toBe("info@ipfactory.co");
         expect(message.body).not.toContain("US$");
-        // A client abroad is given the amount in dollars, at the day's rate plus ₦10, and pays by bank transfer only.
+        // A client abroad is given the amount in dollars, at the day's rate less ₦30, and pays by bank transfer only.
         await db.update(schema.businesses).set({ country: "United States" }).where(eq(schema.businesses.name, "Studio send-link"));
         mocked.deliverEmail.mockClear();
         await (await superAdmin.call()).engagement.staff.sendFeeLink({ feeLineId: second.id });
         const abroad = emails().find(item => item.to === email)!.body;
-        expect(abroad).toContain("In US dollars: US$334.46, at today's rate of ₦1,405.29 to the dollar.");
+        expect(abroad).toContain("In US dollars: US$344.25, at today's rate of ₦1,365.29 to the dollar.");
         expect(abroad).not.toContain("Paystack");
         expect(abroad).not.toContain("Pay online");
         expect(abroad).toContain("Pay by bank transfer:\nBank: Guaranty Trust Bank");

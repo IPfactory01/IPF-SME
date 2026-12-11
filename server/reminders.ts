@@ -88,7 +88,10 @@ export function feeReminderEmail(input: { stage: FeeStage; name: string; title: 
   };
   const lines = [hello(input.name), "", opening[input.stage], ""];
   lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
-  lines.push(`Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign);
+  // Or by bank transfer (ET, 11 December 2026): the reference lets Finance match the transfer to the fee.
+  const account = BRAND.transferAccount;
+  lines.push("", "Or pay by bank transfer:", `Bank: ${account.bank}`, `Account name: ${account.accountName}`, `Account number: ${account.accountNumber}`, `SWIFT code: ${account.swift}`, `Please put ${input.reference} in the transfer description, so we can match your payment.`);
+  lines.push("", `Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign);
   return { subject: subjects[input.stage], body: lines.join("\n") };
 }
 
@@ -164,9 +167,10 @@ async function leadsOf(db: Pick<Database, "select">, engagementId: number) {
   return emails.length ? emails : [BUSINESS_SUPPORT_MAILBOX];
 }
 
-async function send(to: string, message: { subject: string; body: string }, businessCheckId: number | null) {
+/** `copyOffice`: a copy to the office mailbox (BCC), so IP Factory sees each fee reminder a client was sent, word for word. */
+export async function send(to: string, message: { subject: string; body: string }, businessCheckId: number | null, copyOffice = false) {
   try {
-    await deliverEmail({ to, subject: message.subject, body: message.body, sender: "business_support", businessCheckId: businessCheckId ?? undefined });
+    await deliverEmail({ to, subject: message.subject, body: message.body, sender: "business_support", businessCheckId: businessCheckId ?? undefined, ...(copyOffice && to.toLowerCase() !== BRAND.businessSupportMailbox ? { bcc: BRAND.businessSupportMailbox } : {}) });
     return 1;
   } catch (error) {
     console.error("[Reminders] An email could not be sent:", error instanceof Error ? error.message : error);
@@ -240,7 +244,7 @@ export async function runReminders(db: Database, now = new Date()): Promise<Remi
         if (!found) continue;
         if (found.payer) {
           const payUrl = fee.payPath ? `${getTrustedApplicationOrigin()}${fee.payPath}` : null;
-          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId);
+          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId, true);
         }
         if (stage === "late_7") for (const to of await leadsOf(db, engagement.id)) counts.leads += await send(to, feePausedLeadEmail({ businessName: found.businessName, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn }), null);
       }

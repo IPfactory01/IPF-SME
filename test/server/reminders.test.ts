@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { reviewReminderEmail, sessionReminderEmail, clockReminderEmail, feePausedLeadEmail, feeReminderEmail, feeStageOn, isCronRequest, isQuietHour, itemsReminderEmail, itemStagesOn, outstandingLeadEmail } from "@server/reminders";
 
 /** The morning reminders (R12, R16, R57): their windows, quiet hours, the secret, and the words. Fictional businesses. */
@@ -52,6 +52,12 @@ describe("the reminder emails", () => {
     expect(paused.body).toContain("Pay securely with Paystack: https://ipfactory.example.test/pay/fee/12/token");
     expect(paused.body).toContain("Reference: TS-F-000012");
     expect(feeReminderEmail({ ...fee, stage: "today", payUrl: null }).body).toContain("Your room has the details to pay");
+    // Every stage also gives the bank transfer details, with the reference to put on the transfer (ET, 11 December 2026).
+    for (const stage of ["soon", "today", "late_3", "late_7"] as const) {
+      const body = feeReminderEmail({ ...fee, stage }).body;
+      expect(body).toContain("Or pay by bank transfer:\nBank: Guaranty Trust Bank\nAccount name: ENZO KRYTON AND COMPANY LTD\nAccount number: 0219699599\nSWIFT code: GTBINGLA");
+      expect(body).toContain("Please put TS-F-000012 in the transfer description");
+    }
     expect(feePausedLeadEmail({ businessName: "Ada Foods", title: "Digital Marketing", label: "Month 2 service fee", left: 470000, dueOn: "2026-12-02" }).subject).toBe("Work paused: Ada Foods, Month 2 service fee");
   });
 
@@ -94,5 +100,20 @@ describe("the reminder emails", () => {
     const late = reviewReminderEmail({ ...base, late: true });
     expect(late.subject).toBe("Still waiting for your review: Send your price list, Ada Foods");
     expect(late.body).toContain("sent, pending review");
+  });
+});
+
+/** A copy of each fee reminder goes to the office (BCC), so IP Factory sees what the client was sent (ET, 11 December 2026). */
+describe("the office's copy of a fee reminder", () => {
+  it("copies the office on a client's fee reminder, and never on other reminders", async () => {
+    vi.resetModules();
+    const deliverEmail = vi.fn().mockResolvedValue({ status: "Sent" });
+    vi.doMock("@server/email", async importOriginal => ({ ...(await importOriginal<typeof import("@server/email")>()), deliverEmail }));
+    const { send } = await import("@server/reminders");
+    await send("owner@example.com", { subject: "Due today: Month 1 service fee, ₦470,000", body: "…" }, null, true);
+    await send("owner@example.com", { subject: "Coming up: Send week 5 footage", body: "…" }, null);
+    expect(deliverEmail.mock.calls[0]![0]).toMatchObject({ to: "owner@example.com", bcc: "info@ipfactory.co" });
+    expect(deliverEmail.mock.calls[1]![0]).not.toHaveProperty("bcc");
+    vi.doUnmock("@server/email");
   });
 });

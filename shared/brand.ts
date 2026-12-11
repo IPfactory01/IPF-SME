@@ -127,8 +127,8 @@ export const BRAND = {
    * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
    */
   transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYPTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
-  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026). */
-  dollarRateMarginNaira: 50,
+  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026: ₦10). */
+  dollarRateMarginNaira: 10,
   /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.

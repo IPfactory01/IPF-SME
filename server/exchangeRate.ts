@@ -1,6 +1,6 @@
 /**
  * Today's dollar rate for fee emails to a client abroad (ET, 11 December 2026): the day's naira-per-dollar rate plus
- * ₦50 (BRAND.dollarRateMarginNaira), so the transfer covers what the bank takes. Read once per Lagos day from a free
+ * ₦10 (BRAND.dollarRateMarginNaira), so the transfer covers what the bank takes. Read once per Lagos day from a free
  * public rates feed (no key); if it cannot be read, the email gives the naira amount only, never a guessed rate.
  */
 import { lagosDay } from "../shared/agreement";

@@ -10,11 +10,14 @@ export function dollarLines(quote: DollarQuote | null): string[] {
   return quote ? [`In US dollars: ${usd(quote.dollars)}, at today's rate of ${rateText(quote.rate)} to the dollar.`] : [];
 }
 
-/** The account to pay into by bank transfer, with the reference that lets Finance match the payment to the fee. */
-export function transferLines(reference: string): string[] {
+/**
+ * The account to pay into by bank transfer, with the reference that lets Finance match the payment to the fee. `only`:
+ * for a client abroad, the transfer is the way to pay (Paystack does not work for them; ET, 11 December 2026).
+ */
+export function transferLines(reference: string, only = false): string[] {
   const account = BRAND.transferAccount;
   return [
-    "Or pay by bank transfer:",
+    only ? "Pay by bank transfer:" : "Or pay by bank transfer:",
     `Bank: ${account.bank}`,
     `Account name: ${account.accountName}`,
     `Account number: ${account.accountNumber}`,

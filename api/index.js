@@ -846,8 +846,8 @@ var BRAND = {
    * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
    */
   transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYPTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
-  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026). */
-  dollarRateMarginNaira: 50,
+  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026: ₦10). */
+  dollarRateMarginNaira: 10,
   /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.
@@ -8019,10 +8019,10 @@ var rateText = (rate) => `\u20A6${rate.toLocaleString("en-GB", { minimumFraction
 function dollarLines(quote) {
   return quote ? [`In US dollars: ${usd(quote.dollars)}, at today's rate of ${rateText(quote.rate)} to the dollar.`] : [];
 }
-function transferLines(reference2) {
+function transferLines(reference2, only = false) {
   const account = BRAND.transferAccount;
   return [
-    "Or pay by bank transfer:",
+    only ? "Pay by bank transfer:" : "Or pay by bank transfer:",
     `Bank: ${account.bank}`,
     `Account name: ${account.accountName}`,
     `Account number: ${account.accountNumber}`,
@@ -8885,11 +8885,8 @@ async function sendFeeLink(db, input) {
       ...dollarLines(quote),
       paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
       engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
-      "",
-      `Pay online: ${url}`,
-      "Paystack takes card, bank transfer or USSD.",
-      "",
-      ...transferLines(feeReference(fee.id)),
+      // A client abroad pays by bank transfer only: Paystack does not work for them (ET, 11 December 2026).
+      ...isAbroad(country) ? ["", ...transferLines(feeReference(fee.id), true)] : ["", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id))],
       "",
       "Any questions, reply to this email.",
       "",
@@ -19590,8 +19587,11 @@ function feeReminderEmail(input) {
     late_7: `${input.label} for your ${input.title} was due on ${due} and is still not paid, so work on it is paused. Paying what is left, ${amount}, starts it again at once.`
   };
   const lines = [hello2(input.name), "", opening[input.stage], ...dollarLines(input.quote ?? null), ""];
-  lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
-  lines.push("", ...transferLines(input.reference));
+  if (input.abroad) lines.push(...transferLines(input.reference, true));
+  else {
+    lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
+    lines.push("", ...transferLines(input.reference));
+  }
   lines.push("", `Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign2);
   return { subject: subjects[input.stage], body: lines.join("\n") };
 }
@@ -19728,7 +19728,7 @@ async function runReminders(db, now = /* @__PURE__ */ new Date()) {
         if (!found) continue;
         if (found.payer) {
           const payUrl = fee.payPath ? `${getTrustedApplicationOrigin()}${fee.payPath}` : null;
-          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl, quote: await quoteFor(found.country, fee.left) }), engagement.businessCheckId, true);
+          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl, quote: await quoteFor(found.country, fee.left), abroad: isAbroad(found.country) }), engagement.businessCheckId, true);
         }
         if (stage === "late_7") for (const to of await leadsOf(db, engagement.id)) counts.leads += await send(to, feePausedLeadEmail({ businessName: found.businessName, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn }), null);
       }

@@ -12,7 +12,7 @@
  * Paystack is asked only for what is left on the fee, so a fee paid in part is finished online. A confirmation must
  * match its attempt's amount and still fit the fee; money that does not fit needs a look and waits for Finance.
  */
-import { quoteFor } from "./exchangeRate";
+import { isAbroad, quoteFor } from "./exchangeRate";
 import { dollarLines, transferLines } from "./feeTransfer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
@@ -413,7 +413,8 @@ export async function sendFeeLink(db: Database, input: { feeLineId: number; acto
       ...dollarLines(quote),
       paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
       engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
-      "", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id)),
+      // A client abroad pays by bank transfer only: Paystack does not work for them (ET, 11 December 2026).
+      ...(isAbroad(country) ? ["", ...transferLines(feeReference(fee.id), true)] : ["", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id))]),
       "", "Any questions, reply to this email.", "", `Reference: ${feeReference(fee.id)}`, "", BRAND.organisationName,
     ].join("\n"),
   }).catch((error: unknown) => ({ status: "Failed" as const, reason: error instanceof Error ? error.message : "Unknown error" }));

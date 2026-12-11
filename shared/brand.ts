@@ -123,6 +123,11 @@ export const BRAND = {
    */
   paymentsCollectedBy: "Enzo Krypton & Co.",
   /**
+   * The account a client can pay a fee into by bank transfer, as the bank holds it (ET, 11 December 2026). The fee
+   * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
+   */
+  transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
+  /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.
    */

@@ -537,10 +537,11 @@ for (const target of targets) {
         const { owner, engagementId } = await digitalClient("write-off");
         const lines = await feesOf(engagementId);
         const first = lines[0];
-        // Month 1 was due ten days ago: it is late and the work is paused.
+        // Month 1 was due ten days ago: it is late and the work is paused. The later months are dated from today, so only
+        // Month 1 is ever late whatever day the test runs.
         await (await superAdmin.call()).engagement.staff.openRoomNow({ engagementId });
         const schedule = (overrides: Record<number, Partial<{ amount: number; dueOn: string | null }>> = {}) =>
-          lines.map((line: { id: number; label: string; amount: number; dueOn: string | null }, index: number) => ({ id: line.id, label: line.label, amount: line.amount, dueOn: index === 0 ? addDays(lagosDay(), -10) : line.dueOn, ...overrides[index] }));
+          lines.map((line: { id: number; label: string; amount: number; dueOn: string | null }, index: number) => ({ id: line.id, label: line.label, amount: line.amount, dueOn: index === 0 ? addDays(lagosDay(), -10) : addDays(lagosDay(), 30 * index), ...overrides[index] }));
         await (await superAdmin.call()).engagement.staff.saveFees({ engagementId, feeLines: schedule() });
         expect((await (await owner.call()).engagement.client.room())!.hold).toMatchObject({ state: "paused" });
         const sent = await (await superAdmin.call()).engagement.staff.sendFeeLink({ feeLineId: first.id });

@@ -842,6 +842,11 @@ var BRAND = {
    */
   paymentsCollectedBy: "Enzo Krypton & Co.",
   /**
+   * The account a client can pay a fee into by bank transfer, as the bank holds it (ET, 11 December 2026). The fee
+   * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
+   */
+  transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
+  /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.
    */
@@ -19530,7 +19535,9 @@ function feeReminderEmail(input) {
   };
   const lines = [hello2(input.name), "", opening[input.stage], ""];
   lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
-  lines.push(`Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign2);
+  const account = BRAND.transferAccount;
+  lines.push("", "Or pay by bank transfer:", `Bank: ${account.bank}`, `Account name: ${account.accountName}`, `Account number: ${account.accountNumber}`, `SWIFT code: ${account.swift}`, `Please put ${input.reference} in the transfer description, so we can match your payment.`);
+  lines.push("", `Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign2);
   return { subject: subjects[input.stage], body: lines.join("\n") };
 }
 function feePausedLeadEmail(input) {
@@ -19600,9 +19607,9 @@ async function leadsOf(db, engagementId) {
   const emails = Array.from(new Set(leads.flatMap((lead) => lead.email ? [lead.email] : [])));
   return emails.length ? emails : [BUSINESS_SUPPORT_MAILBOX];
 }
-async function send(to, message, businessCheckId) {
+async function send(to, message, businessCheckId, copyOffice = false) {
   try {
-    await deliverEmail({ to, subject: message.subject, body: message.body, sender: "business_support", businessCheckId: businessCheckId ?? void 0 });
+    await deliverEmail({ to, subject: message.subject, body: message.body, sender: "business_support", businessCheckId: businessCheckId ?? void 0, ...copyOffice && to.toLowerCase() !== BRAND.businessSupportMailbox ? { bcc: BRAND.businessSupportMailbox } : {} });
     return 1;
   } catch (error) {
     console.error("[Reminders] An email could not be sent:", error instanceof Error ? error.message : error);
@@ -19666,7 +19673,7 @@ async function runReminders(db, now = /* @__PURE__ */ new Date()) {
         if (!found) continue;
         if (found.payer) {
           const payUrl = fee.payPath ? `${getTrustedApplicationOrigin()}${fee.payPath}` : null;
-          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId);
+          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId, true);
         }
         if (stage === "late_7") for (const to of await leadsOf(db, engagement.id)) counts.leads += await send(to, feePausedLeadEmail({ businessName: found.businessName, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn }), null);
       }

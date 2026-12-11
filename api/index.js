@@ -845,7 +845,9 @@ var BRAND = {
    * The account a client can pay a fee into by bank transfer, as the bank holds it (ET, 11 December 2026). The fee
    * reminders carry it beside the Paystack link; a transfer is recorded against the fee by Finance, using the reference.
    */
-  transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
+  transferAccount: { bank: "Guaranty Trust Bank", accountName: "ENZO KRYPTON AND COMPANY LTD", accountNumber: "0219699599", swift: "GTBINGLA" },
+  /** Added to the day's naira-per-dollar rate when a fee email gives a client abroad the dollar amount (ET, 11 December 2026). */
+  dollarRateMarginNaira: 50,
   /**
    * The name to look for on Paystack's page and the bank statement: "Enzo", the name on Enzo Krypton's Paystack account
    * (ET, 10 November 2026); it also matches a statement that prints the full name.
@@ -7921,6 +7923,53 @@ async function onboardingMetrics() {
   };
 }
 
+// server/exchangeRate.ts
+var RATES_URL = "https://open.er-api.com/v6/latest/USD";
+var cached = null;
+async function dollarRateToday(fetcher = fetch, now = /* @__PURE__ */ new Date()) {
+  const day = lagosDay(now);
+  if (cached?.day === day) return cached.rate;
+  try {
+    const response = await fetcher(RATES_URL, { signal: AbortSignal.timeout(8e3) });
+    if (!response.ok) return null;
+    const body = await response.json();
+    const rate = body.rates?.NGN;
+    if (body.result !== "success" || typeof rate !== "number" || rate < 500 || rate > 1e4) return null;
+    cached = { day, rate };
+    return rate;
+  } catch {
+    return null;
+  }
+}
+function dollarQuote(naira2, marketRate) {
+  const rate = Math.round((marketRate + BRAND.dollarRateMarginNaira) * 100) / 100;
+  return { rate, dollars: Math.ceil(Math.round(naira2 / rate * 1e6) / 1e4) / 100 };
+}
+var isAbroad = (country) => Boolean(country && !/^\s*(nigeria|ng|nga)\s*$/i.test(country));
+async function quoteFor(country, naira2, fetcher = fetch) {
+  if (!isAbroad(country)) return null;
+  const rate = await dollarRateToday(fetcher);
+  return rate === null ? null : dollarQuote(naira2, rate);
+}
+
+// server/feeTransfer.ts
+var usd = (amount) => `US$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+var rateText = (rate) => `\u20A6${rate.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function dollarLines(quote) {
+  return quote ? [`In US dollars: ${usd(quote.dollars)}, at today's rate of ${rateText(quote.rate)} to the dollar.`] : [];
+}
+function transferLines(reference2) {
+  const account = BRAND.transferAccount;
+  return [
+    "Or pay by bank transfer:",
+    `Bank: ${account.bank}`,
+    `Account name: ${account.accountName}`,
+    `Account number: ${account.accountNumber}`,
+    `SWIFT code: ${account.swift}`,
+    `Please put ${reference2} in the transfer description, so we can match your payment.`
+  ];
+}
+
 // server/feePayments.ts
 import { createHmac as createHmac4, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
 import { TRPCError as TRPCError12 } from "@trpc/server";
@@ -8474,11 +8523,11 @@ async function feeContext(db, feeLineId) {
   if (!fee) return null;
   const engagement = (await db.select().from(engagements).where(eq17(engagements.id, fee.engagementId)).limit(1))[0];
   if (!engagement) return null;
-  const business = engagement.businessId === null ? void 0 : (await db.select({ name: businesses.name }).from(businesses).where(eq17(businesses.id, engagement.businessId)).limit(1))[0];
+  const business = engagement.businessId === null ? void 0 : (await db.select({ name: businesses.name, country: businesses.country }).from(businesses).where(eq17(businesses.id, engagement.businessId)).limit(1))[0];
   const owner = engagement.businessId === null ? void 0 : (await db.select({ email: users.email, name: users.name }).from(businessMemberships).innerJoin(users, eq17(businessMemberships.userId, users.id)).where(and11(eq17(businessMemberships.businessId, engagement.businessId), eq17(businessMemberships.role, "owner"), eq17(businessMemberships.status, "active"))).limit(1))[0];
   const check2 = !business && engagement.businessCheckId !== null ? (await db.select({ businessName: businessChecks.businessName, fullName: businessChecks.fullName, email: businessChecks.email }).from(businessChecks).where(eq17(businessChecks.id, engagement.businessCheckId)).limit(1))[0] : void 0;
   const payer = owner?.email ? { email: owner.email, name: owner.name ?? engagement.contactName ?? "" } : engagement.contactEmail ? { email: engagement.contactEmail, name: engagement.contactName ?? "" } : check2?.email ? { email: check2.email, name: check2.fullName } : null;
-  return { fee, engagement, businessName: business?.name ?? (check2?.businessName || null) ?? engagement.contactName ?? check2?.fullName ?? "", payer, title: engagementTitle(engagement.type, engagement.service) };
+  return { fee, engagement, country: business?.country ?? null, businessName: business?.name ?? (check2?.businessName || null) ?? engagement.contactName ?? check2?.fullName ?? "", payer, title: engagementTitle(engagement.type, engagement.service) };
 }
 async function requireFee(db, feeLineId, token3) {
   if (!tokenMatches(feeLineId, token3)) throw notFound2();
@@ -8745,7 +8794,7 @@ async function sendFeeLink(db, input) {
   requireOnlinePayment();
   const found = await feeContext(db, input.feeLineId);
   if (!found) throw notFound2();
-  const { payer, title, businessName, engagement } = found;
+  const { payer, title, businessName, engagement, country } = found;
   if (!payer) throw new TRPCError12({ code: "BAD_REQUEST", message: "There is no client email on this engagement." });
   const billed = await db.transaction(async (tx) => {
     const fee2 = await lockFee(tx, input.feeLineId);
@@ -8760,21 +8809,28 @@ async function sendFeeLink(db, input) {
   const { fee, paid, left } = billed;
   const url = feePayUrl(fee.id);
   const test = paystackMode() === "test";
+  const quote = await quoteFor(country, left);
   const delivery = await deliverEmail({
     to: payer.email,
     sender: "business_support",
+    // The office sees every fee email a client is sent (ET, 11 December 2026).
+    ...payer.email.toLowerCase() !== BRAND.businessSupportMailbox ? { bcc: BRAND.businessSupportMailbox } : {},
     subject: `${test ? "TEST: " : ""}${fee.label}: ${formatNaira(left)} for the ${title}`,
     body: [
       ...test ? ["TEST MODE - NO REAL MONEY MOVES", ""] : [],
       `Hello ${payer.name.split(" ")[0] ?? ""},`,
       "",
       `Your payment for the ${title} is ready: ${fee.label}, ${formatNaira(left)}${fee.dueOn ? `, due ${lagosTime(/* @__PURE__ */ new Date(`${fee.dueOn}T12:00:00Z`)).split(",")[0]}` : ""}.`,
+      ...dollarLines(quote),
       paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
       engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
       "",
       `Pay online: ${url}`,
+      "Paystack takes card, bank transfer or USSD.",
       "",
-      "Paystack takes card, bank transfer or USSD. Any questions, reply to this email.",
+      ...transferLines(feeReference(fee.id)),
+      "",
+      "Any questions, reply to this email.",
       "",
       `Reference: ${feeReference(fee.id)}`,
       "",
@@ -19179,10 +19235,9 @@ function feeReminderEmail(input) {
     late_3: `${input.label} for your ${input.title} was due on ${due} and is not paid yet: ${amount} is left to pay.`,
     late_7: `${input.label} for your ${input.title} was due on ${due} and is still not paid, so work on it is paused. Paying what is left, ${amount}, starts it again at once.`
   };
-  const lines = [hello2(input.name), "", opening[input.stage], ""];
+  const lines = [hello2(input.name), "", opening[input.stage], ...dollarLines(input.quote ?? null), ""];
   lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
-  const account = BRAND.transferAccount;
-  lines.push("", "Or pay by bank transfer:", `Bank: ${account.bank}`, `Account name: ${account.accountName}`, `Account number: ${account.accountNumber}`, `SWIFT code: ${account.swift}`, `Please put ${input.reference} in the transfer description, so we can match your payment.`);
+  lines.push("", ...transferLines(input.reference));
   lines.push("", `Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign2);
   return { subject: subjects[input.stage], body: lines.join("\n") };
 }
@@ -19319,7 +19374,7 @@ async function runReminders(db, now = /* @__PURE__ */ new Date()) {
         if (!found) continue;
         if (found.payer) {
           const payUrl = fee.payPath ? `${getTrustedApplicationOrigin()}${fee.payPath}` : null;
-          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId, true);
+          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl, quote: await quoteFor(found.country, fee.left) }), engagement.businessCheckId, true);
         }
         if (stage === "late_7") for (const to of await leadsOf(db, engagement.id)) counts.leads += await send(to, feePausedLeadEmail({ businessName: found.businessName, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn }), null);
       }

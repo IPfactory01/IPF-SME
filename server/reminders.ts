@@ -14,6 +14,8 @@ import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { adminAccessAuditEvents, engagementReminders, engagementSessions, engagementTasks, engagementTeam, engagements, users } from "../drizzle/schema";
 import { addDays, lagosDay } from "../shared/agreement";
 import { BRAND } from "../shared/brand";
+import { quoteFor, type DollarQuote } from "./exchangeRate";
+import { dollarLines, transferLines } from "./feeTransfer";
 import { formatNaira } from "../shared/businessSupport";
 import { OPEN_TASK_STATUSES, TURNAROUND_LABELS } from "../shared/engagement";
 import { engagementTitle } from "../shared/engagementTypes";
@@ -71,7 +73,7 @@ const hello = (name: string) => `Hello${firstNameOf(name) ? ` ${firstNameOf(name
 const sign = BRAND.organisationName;
 
 /** A fee reminder to the payer, at its stage: coming up, due today, late, or seven days late with work paused. */
-export function feeReminderEmail(input: { stage: FeeStage; name: string; title: string; label: string; left: number; dueOn: string; reference: string; payUrl: string | null; roomUrl: string }) {
+export function feeReminderEmail(input: { stage: FeeStage; name: string; title: string; label: string; left: number; dueOn: string; reference: string; payUrl: string | null; roomUrl: string; quote?: DollarQuote | null }) {
   const amount = formatNaira(input.left);
   const due = dayInWords(input.dueOn);
   const subjects: Record<FeeStage, string> = {
@@ -86,11 +88,10 @@ export function feeReminderEmail(input: { stage: FeeStage; name: string; title: 
     late_3: `${input.label} for your ${input.title} was due on ${due} and is not paid yet: ${amount} is left to pay.`,
     late_7: `${input.label} for your ${input.title} was due on ${due} and is still not paid, so work on it is paused. Paying what is left, ${amount}, starts it again at once.`,
   };
-  const lines = [hello(input.name), "", opening[input.stage], ""];
+  const lines = [hello(input.name), "", opening[input.stage], ...dollarLines(input.quote ?? null), ""];
   lines.push(input.payUrl ? `Pay securely with Paystack: ${input.payUrl}` : `Your room has the details to pay: ${input.roomUrl}`);
   // Or by bank transfer (ET, 11 December 2026): the reference lets Finance match the transfer to the fee.
-  const account = BRAND.transferAccount;
-  lines.push("", "Or pay by bank transfer:", `Bank: ${account.bank}`, `Account name: ${account.accountName}`, `Account number: ${account.accountNumber}`, `SWIFT code: ${account.swift}`, `Please put ${input.reference} in the transfer description, so we can match your payment.`);
+  lines.push("", ...transferLines(input.reference));
   lines.push("", `Reference: ${input.reference}`, "", "If you have already paid, thank you: you can ignore this email.", "", sign);
   return { subject: subjects[input.stage], body: lines.join("\n") };
 }
@@ -244,7 +245,7 @@ export async function runReminders(db: Database, now = new Date()): Promise<Remi
         if (!found) continue;
         if (found.payer) {
           const payUrl = fee.payPath ? `${getTrustedApplicationOrigin()}${fee.payPath}` : null;
-          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl }), engagement.businessCheckId, true);
+          counts.fees += await send(found.payer.email, feeReminderEmail({ stage, name: found.payer.name, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn, reference: fee.reference, payUrl, roomUrl, quote: await quoteFor(found.country, fee.left) }), engagement.businessCheckId, true);
         }
         if (stage === "late_7") for (const to of await leadsOf(db, engagement.id)) counts.leads += await send(to, feePausedLeadEmail({ businessName: found.businessName, title: found.title, label: fee.label, left: fee.left, dueOn: fee.dueOn }), null);
       }

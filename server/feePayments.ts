@@ -12,6 +12,8 @@
  * Paystack is asked only for what is left on the fee, so a fee paid in part is finished online. A confirmation must
  * match its attempt's amount and still fit the fee; money that does not fit needs a look and waits for Finance.
  */
+import { quoteFor } from "./exchangeRate";
+import { dollarLines, transferLines } from "./feeTransfer";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
@@ -65,7 +67,7 @@ export async function feeContext(db: Pick<Database, "select">, feeLineId: number
   if (!fee) return null;
   const engagement = (await db.select().from(engagements).where(eq(engagements.id, fee.engagementId)).limit(1))[0];
   if (!engagement) return null;
-  const business = engagement.businessId === null ? undefined : (await db.select({ name: businesses.name }).from(businesses).where(eq(businesses.id, engagement.businessId)).limit(1))[0];
+  const business = engagement.businessId === null ? undefined : (await db.select({ name: businesses.name, country: businesses.country }).from(businesses).where(eq(businesses.id, engagement.businessId)).limit(1))[0];
   const owner = engagement.businessId === null ? undefined : (await db.select({ email: users.email, name: users.name }).from(businessMemberships).innerJoin(users, eq(businessMemberships.userId, users.id))
     .where(and(eq(businessMemberships.businessId, engagement.businessId), eq(businessMemberships.role, "owner"), eq(businessMemberships.status, "active"))).limit(1))[0];
   // An engagement from a Business Health Check, before its owner has an account, is named and paid from the check.
@@ -75,7 +77,7 @@ export async function feeContext(db: Pick<Database, "select">, feeLineId: number
   const payer = owner?.email ? { email: owner.email, name: owner.name ?? engagement.contactName ?? "" }
     : engagement.contactEmail ? { email: engagement.contactEmail, name: engagement.contactName ?? "" }
       : check?.email ? { email: check.email, name: check.fullName } : null;
-  return { fee, engagement, businessName: business?.name ?? (check?.businessName || null) ?? engagement.contactName ?? check?.fullName ?? "", payer, title: engagementTitle(engagement.type, engagement.service) };
+  return { fee, engagement, country: business?.country ?? null, businessName: business?.name ?? (check?.businessName || null) ?? engagement.contactName ?? check?.fullName ?? "", payer, title: engagementTitle(engagement.type, engagement.service) };
 }
 
 async function requireFee(db: Pick<Database, "select">, feeLineId: number, token: string) {
@@ -383,7 +385,7 @@ export async function sendFeeLink(db: Database, input: { feeLineId: number; acto
   requireOnlinePayment();
   const found = await feeContext(db, input.feeLineId);
   if (!found) throw notFound();
-  const { payer, title, businessName, engagement } = found;
+  const { payer, title, businessName, engagement, country } = found;
   if (!payer) throw new TRPCError({ code: "BAD_REQUEST", message: "There is no client email on this engagement." });
   const billed = await db.transaction(async tx => {
     const fee = await lockFee(tx, input.feeLineId);
@@ -398,16 +400,21 @@ export async function sendFeeLink(db: Database, input: { feeLineId: number; acto
   const { fee, paid, left } = billed;
   const url = feePayUrl(fee.id);
   const test = paystackMode() === "test";
+  const quote = await quoteFor(country, left);
   const delivery = await deliverEmail({
     to: payer.email, sender: "business_support",
+    // The office sees every fee email a client is sent (ET, 11 December 2026).
+    ...(payer.email.toLowerCase() !== BRAND.businessSupportMailbox ? { bcc: BRAND.businessSupportMailbox } : {}),
     subject: `${test ? "TEST: " : ""}${fee.label}: ${formatNaira(left)} for the ${title}`,
     body: [
       ...(test ? ["TEST MODE - NO REAL MONEY MOVES", ""] : []),
       `Hello ${payer.name.split(" ")[0] ?? ""},`, "",
       `Your payment for the ${title} is ready: ${fee.label}, ${formatNaira(left)}${fee.dueOn ? `, due ${lagosTime(new Date(`${fee.dueOn}T12:00:00Z`)).split(",")[0]}` : ""}.`,
+      ...dollarLines(quote),
       paid > 0 ? `${formatNaira(paid)} of its ${formatNaira(fee.amount)} is paid already.` : "",
       engagement.opensOnPayment ? "Your room opens as soon as it is paid." : "",
-      "", `Pay online: ${url}`, "", "Paystack takes card, bank transfer or USSD. Any questions, reply to this email.", "", `Reference: ${feeReference(fee.id)}`, "", BRAND.organisationName,
+      "", `Pay online: ${url}`, "Paystack takes card, bank transfer or USSD.", "", ...transferLines(feeReference(fee.id)),
+      "", "Any questions, reply to this email.", "", `Reference: ${feeReference(fee.id)}`, "", BRAND.organisationName,
     ].join("\n"),
   }).catch((error: unknown) => ({ status: "Failed" as const, reason: error instanceof Error ? error.message : "Unknown error" }));
   await recordAudit(db, { action: "engagement_fee_link_sent", actorUserId: input.actorUserId, targetEmail: payer.email, details: { engagementId: engagement.id, feeLineId: fee.id, amount: left, business: businessName } });

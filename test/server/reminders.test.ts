@@ -55,7 +55,7 @@ describe("the reminder emails", () => {
     // Every stage also gives the bank transfer details, with the reference to put on the transfer (ET, 11 December 2026).
     for (const stage of ["soon", "today", "late_3", "late_7"] as const) {
       const body = feeReminderEmail({ ...fee, stage }).body;
-      expect(body).toContain("Or pay by bank transfer:\nBank: Guaranty Trust Bank\nAccount name: ENZO KRYTON AND COMPANY LTD\nAccount number: 0219699599\nSWIFT code: GTBINGLA");
+      expect(body).toContain("Or pay by bank transfer:\nBank: Guaranty Trust Bank\nAccount name: ENZO KRYPTON AND COMPANY LTD\nAccount number: 0219699599\nSWIFT code: GTBINGLA");
       expect(body).toContain("Please put TS-F-000012 in the transfer description");
     }
     expect(feePausedLeadEmail({ businessName: "Ada Foods", title: "Digital Marketing", label: "Month 2 service fee", left: 470000, dueOn: "2026-12-02" }).subject).toBe("Work paused: Ada Foods, Month 2 service fee");

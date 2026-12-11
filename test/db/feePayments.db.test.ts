@@ -59,6 +59,8 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 /** Paystack as far as the server uses it: open a transaction, verify one. Anything else is a test failure. */
 async function fakePaystack(input: string | URL | Request, init?: RequestInit) {
   const url = String(input);
+  // The day's dollar rate for a client abroad (ET, 11 December 2026): a fixed fictional rate.
+  if (url === "https://open.er-api.com/v6/latest/USD") return json(200, { result: "success", rates: { NGN: 1395.29 } });
   if (paystack.down) throw new TypeError("fetch failed");
   const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? "";
   if (!/^Bearer sk_(test|live)_/.test(auth)) return json(401, { status: false, message: "Invalid key" });
@@ -103,7 +105,7 @@ function browser() {
   return { call, jar, token: () => jar.get(ACCOUNT_SESSION_COOKIE) };
 }
 type Browser = ReturnType<typeof browser>;
-type EmailCall = { to: string; subject: string; body: string; idempotencyKey?: string };
+type EmailCall = { to: string; subject: string; body: string; idempotencyKey?: string; bcc?: string };
 
 const completeAnswers = cleanAnswers(businessCheckProfiles.growingMaker);
 const sign = (raw: Buffer, key: string) => createHmac("sha512", key).update(raw).digest("hex");
@@ -341,6 +343,15 @@ for (const target of targets) {
         expect(message.subject).toBe("TEST: Month 2 service fee, payable before day 31: ₦470,000 for the Digital Marketing");
         expect(message.body).toContain(`Pay online: ${sent.url}`);
         expect(message.body).toContain("Your room opens as soon as it is paid.");
+        // The bank transfer details with the fee's reference, a copy to the office, and no dollars for a client at home.
+        expect(message.body).toContain(`Or pay by bank transfer:\nBank: Guaranty Trust Bank\nAccount name: ENZO KRYPTON AND COMPANY LTD\nAccount number: 0219699599\nSWIFT code: GTBINGLA\nPlease put ${(await (await superAdmin.call()).engagement.staff.fees({ engagementId })).feeLines[1]!.reference} in the transfer description`);
+        expect(message.bcc).toBe("info@ipfactory.co");
+        expect(message.body).not.toContain("US$");
+        // A client abroad is also given the amount in dollars, at the day's rate plus ₦50.
+        await db.update(schema.businesses).set({ country: "United States" }).where(eq(schema.businesses.name, "Studio send-link"));
+        mocked.deliverEmail.mockClear();
+        await (await superAdmin.call()).engagement.staff.sendFeeLink({ feeLineId: second.id });
+        expect(emails().find(item => item.to === email)!.body).toContain("In US dollars: US$325.20, at today's rate of ₦1,445.29 to the dollar.");
 
         const finance = browser();
         const financeUser = (await db.insert(schema.users).values({ openId: unique("fin"), email: uniqueEmail("fin"), name: "Fola Finance", role: "user", status: "active" }).returning())[0];
